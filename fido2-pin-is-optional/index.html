@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your FIDO2 security keys aren't as safe as you think · Lechnio</title>
+<meta name="description" content="Why GitHub never asks for my YubiKey PIN, why enforcing it breaks GitHub login on iPhone, and how to check your own keys.">
+<meta name="author" content="Lechnio">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Your FIDO2 security keys aren't as safe as you think">
+<meta property="og:description" content="Not because of the keys themselves, but because of how websites use them.">
+<meta property="og:url" content="https://lechnio.github.io/fido2-pin-is-optional/">
+<meta property="og:image" content="https://lechnio.github.io/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="site-title" href="../">Lechnio</a>
+    <nav class="site-nav"><a href="../">Notes</a><a href="https://github.com/Lechnio">GitHub</a></nav>
+  </div>
+</header>
+
+<main class="wrap">
+<article>
+  <header class="post-header">
+    <h1>Your FIDO2 security keys aren't as safe as you think</h1>
+    <p class="subtitle">Not because of the keys themselves, but because of how websites use them.</p>
+    <div class="post-meta">3 December 2026 · Lechnio</div>
+  </header>
+
+  <p>You buy hardware keys, set a FIDO2 PIN, register the keys for 2FA and turn off SMS. On some of the biggest sites, that PIN never gets used: the website decides whether the key checks it, not you. And if you force the key to always check it, logging in on an iPhone breaks.</p>
+
+  <section class="summary">
+    <h2>Summary</h2>
+    <ul>
+      <li>In WebAuthn the website decides whether the key must verify the user (PIN or fingerprint), using one parameter: <code>userVerification</code>.</li>
+      <li>GitHub's 2FA step sends <code>"discouraged"</code>. On a standard YubiKey that means touch only, and the PIN is never asked for.</li>
+      <li>The only key-side override is CTAP 2.1 <code>alwaysUv</code>. Older keys don't support it. On FIPS keys it is permanently on.</li>
+      <li>With <code>alwaysUv</code> on, GitHub 2FA on iOS 26.6.1, 27.2 and 27.2.1 loops on "insert your security key", over both USB-C and NFC. Windows works.</li>
+      <li>It isn't a fallback to the old FIDO U2F protocol: the FIPS keys don't have U2F at all, and the older key skips the PIN even with U2F disabled.</li>
+      <li>"PIN" in this post means user verification in general. On a fingerprint key, <code>"discouraged"</code> means it only checks that someone touched it, not whose finger it was.</li>
+    </ul>
+  </section>
+
+  <h2 id="setup">Setup and symptom</h2>
+  <div class="table-wrap">
+    <table>
+      <tbody>
+        <tr><th>Keys</th><td>2× YubiKey 5 FIPS, firmware 5.7.4 (FIDO2 only, no FIDO U2F; alwaysUv permanently on)<br>1× older YubiKey 5 NFC (FIDO U2F and FIDO2; no alwaysUv support)</td></tr>
+        <tr><th>Phone</th><td>iPhone, iOS 26.6.1 → 27.2 → 27.2.1, Safari and Chrome (both WebKit), USB-C and NFC</td></tr>
+        <tr><th>Desktop</th><td>Windows, Chrome</td></tr>
+        <tr><th>Services</th><td>GitHub and Cloudflare, both registered as 2FA security keys (not passkeys)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Platform</th><th>Site</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Windows</td><td>all</td><td class="yes">Works: PIN, touch</td></tr>
+        <tr><td>iPhone</td><td>Cloudflare</td><td class="yes">Works: touch, PIN, touch</td></tr>
+        <tr><td>iPhone</td><td>GitHub</td><td class="no">PIN, then "insert your security key", in a loop</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Both FIPS keys fail the same way, over USB-C and over NFC, so the interface doesn't matter. The PIN retry counter doesn't drop, so the PIN itself is accepted.</p>
+
+  <h2 id="uv">userVerification in short</h2>
+  <p>When a site asks for a WebAuthn assertion, it picks one of three values:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Value</th><th>Meaning</th><th>Key with a PIN or fingerprint</th></tr></thead>
+      <tbody>
+        <tr><td><code>required</code></td><td>The key must verify the user, or the login fails</td><td>PIN or fingerprint</td></tr>
+        <tr><td><code>preferred</code></td><td>Verify if the key can, otherwise continue without it</td><td>PIN or fingerprint</td></tr>
+        <tr><td><code>discouraged</code></td><td>Proof of presence is enough</td><td><strong>touch only</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>This is about user verification as a whole, not just PINs. A standard key verifies you with a PIN, a biometric key with your fingerprint. With <code>discouraged</code>, neither happens: any touch is enough, whoever's finger it is.</p>
+
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 700 160" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Website to browser over WebAuthn, browser to key over CTAP2">
+        <defs>
+          <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8d9196"/></marker>
+        </defs>
+        <g fill="#111315" stroke="#3a3f45" stroke-width="1.2">
+          <rect x="1" y="38" width="180" height="70" rx="5"/>
+          <rect x="260" y="38" width="180" height="70" rx="5"/>
+          <rect x="519" y="38" width="180" height="70" rx="5"/>
+        </g>
+        <g text-anchor="middle">
+          <text x="91" y="70" fill="#e3e3e3" font-size="16" font-weight="600">Website</text>
+          <text x="91" y="91" fill="#8d9196" font-size="13">relying party</text>
+          <text x="350" y="70" fill="#e3e3e3" font-size="16" font-weight="600">Browser / OS</text>
+          <text x="350" y="91" fill="#8d9196" font-size="13">WebAuthn client</text>
+          <text x="609" y="70" fill="#e3e3e3" font-size="16" font-weight="600">Security key</text>
+          <text x="609" y="91" fill="#8d9196" font-size="13">authenticator</text>
+          <text x="91" y="140" fill="#c4c4c4" font-size="13.5">sets the policy</text>
+          <text x="350" y="140" fill="#c4c4c4" font-size="13.5">passes it on</text>
+          <text x="609" y="140" fill="#c4c4c4" font-size="13.5">checks the PIN if asked*</text>
+        </g>
+        <g stroke="#8d9196" stroke-width="1.4">
+          <line x1="184" y1="73" x2="255" y2="73" marker-end="url(#ar)"/>
+          <line x1="443" y1="73" x2="514" y2="73" marker-end="url(#ar)"/>
+        </g>
+        <g text-anchor="middle" class="m" font-size="11.5" fill="#8d9196">
+          <text class="m" x="220" y="22">WebAuthn</text>
+          <text class="m" x="479" y="22">CTAP2</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption>The policy is set in WebAuthn (<code>userVerification</code>) and carried out in CTAP2 (<code>uv</code>, <code>pinUvAuthParam</code>). *Unless the key enforces <code>alwaysUv</code>; then it requires the PIN for everything.</figcaption>
+  </figure>
+
+  <h2 id="requests">What sites actually request</h2>
+  <p>Open the site's 2FA page in desktop Chrome before using the key, open DevTools (F12) → Console, and paste this. If Chrome blocks pasting, type <code>allow pasting</code> first. Then click "Use security key".</p>
+<pre><code>const _get = navigator.credentials.get.bind(navigator.credentials);
+navigator.credentials.get = (o) =&gt; {
+  console.log(JSON.stringify(o, (k, v) =&gt;
+    (v instanceof ArrayBuffer || ArrayBuffer.isView(v)) ? `[${v.byteLength}B]` : v, 2));
+  return _get(o);
+};</code></pre>
+  <p>Binary values are printed only as their length, so nothing sensitive is logged. The hook is gone after a reload.</p>
+
+  <p class="code-label">github.com, 2FA step</p>
+<pre><code>{
+  "rpId": "github.com",
+  "allowCredentials": [ … 2 keys … ],
+<mark>  "userVerification": "discouraged",</mark>  "extensions": {}
+}</code></pre>
+  <p class="code-label">dash.cloudflare.com</p>
+<pre><code>{
+  "rpId": "dash.cloudflare.com",
+  "allowCredentials": [ … 2 keys … ],
+<mark class="ok">  "userVerification": "preferred"</mark>}</code></pre>
+  <p>Same structure, same two credentials. The only real difference is <code>discouraged</code> versus <code>preferred</code>.</p>
+
+  <h2 id="ykman">Checking your key with ykman</h2>
+  <p>Install <a href="https://www.yubico.com/support/download/yubikey-manager/">YubiKey Manager CLI</a>. On Windows, FIDO commands need a terminal run as Administrator.</p>
+<pre><code>ykman info                            <span class="c"># model, firmware, FIPS status</span>
+ykman fido info                       <span class="c"># PIN retries, Always Require UV</span>
+ykman fido config toggle-always-uv    <span class="c"># switch Always Require UV on/off</span>
+ykman fido credentials list           <span class="c"># passkeys stored on the key</span></code></pre>
+  <p>Output of <code>ykman fido info</code> on the older, non-FIPS key. There is no "Always Require UV" line, which means the key can't enforce the PIN at all:</p>
+<pre><code>AAGUID:             fa2b99dc-9e39-4257-8f92-4a30d23c4118
+PIN:                8 attempt(s) remaining
+Minimum PIN length: 4</code></pre>
+  <p><code>toggle-always-uv</code> gives one of three results:</p>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Output</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>Always Require UV is on.</code> / <code>off.</code></td><td>Toggled. Check with <code>ykman fido info</code>.</td></tr>
+        <tr><td><code>…is not supported on this YubiKey.</code></td><td>Older firmware. You can't force the PIN; the site decides.</td></tr>
+        <tr><td><code>…can not be disabled on this YubiKey.</code></td><td>FIPS key. Always on and can't be changed (<a href="https://github.com/Yubico/yubikey-manager/blob/main/ykman/_cli/fido.py">ykman source</a>).</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Keys registered for 2FA are not stored on the key, so they won't appear in <code>ykman fido credentials list</code>.</p>
+
+  <h3>Disabling U2F doesn't help</h3>
+  <p>An obvious suspicion is that the touch-only login comes from a fallback to the old FIDO U2F protocol, which has no PIN. It doesn't:</p>
+  <ul>
+    <li>The FIPS keys have no FIDO U2F at all, only FIDO2.</li>
+    <li>On the older non-FIPS key, U2F can be switched off so that FIDO2 is the only enabled FIDO interface. GitHub still logs in with a touch, without asking for the PIN.</li>
+  </ul>
+<pre><code>ykman info                          <span class="c"># per-interface list: FIDO U2F, FIDO2 enabled / disabled / not available</span>
+ykman config usb --disable U2F
+ykman config nfc --disable U2F</code></pre>
+  <p>With <code>discouraged</code>, the browser simply doesn't request user verification over CTAP2, so the key only checks presence. The protocol isn't the problem; the request is. Only <code>alwaysUv</code> changes that.</p>
+
+  <h2 id="threat">What user verification actually protects</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Attacker has</th><th>discouraged, normal key</th><th>alwaysUv key</th></tr></thead>
+      <tbody>
+        <tr><td>your password</td><td class="yes">blocked</td><td class="yes">blocked</td></tr>
+        <tr><td>a phishing page</td><td class="yes">blocked</td><td class="yes">blocked</td></tr>
+        <tr><td>your password and your key</td><td class="no">logged in</td><td class="yes">blocked, needs the PIN (locks after 8 tries)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note">
+    <p><code>discouraged</code> is valid per the spec, and it is still phishing-resistant 2FA, which is a big step up from SMS or TOTP. But most people who set a PIN believe it protects their accounts. On sites that send <code>discouraged</code> it doesn't, and on older keys the user can't change that.</p>
+  </div>
+
+  <h2 id="ios-bug">The iOS bug</h2>
+  <p>So you enforce the PIN with <code>alwaysUv</code>. This is what happens on an iPhone when the site asks for <code>discouraged</code>:</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 700 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Sequence diagram of the iOS PIN loop">
+        <defs>
+          <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8d9196"/></marker>
+          <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e5707a"/></marker>
+        </defs>
+        <g fill="#111315" stroke="#3a3f45" stroke-width="1.2">
+          <rect x="40" y="2" width="200" height="50" rx="5"/>
+          <rect x="460" y="2" width="200" height="50" rx="5"/>
+        </g>
+        <g text-anchor="middle">
+          <text x="140" y="24" fill="#e3e3e3" font-size="15" font-weight="600">iPhone</text>
+          <text x="140" y="42" fill="#8d9196" font-size="12.5">iOS 27.2.1 · USB-C or NFC</text>
+          <text x="560" y="24" fill="#e3e3e3" font-size="15" font-weight="600">YubiKey 5 FIPS</text>
+          <text x="560" y="42" fill="#8d9196" font-size="12.5">alwaysUv: on</text>
+        </g>
+        <g stroke="#3a3f45" stroke-width="1.2" stroke-dasharray="4 5">
+          <line x1="140" y1="52" x2="140" y2="450"/>
+          <line x1="560" y1="52" x2="560" y2="450"/>
+        </g>
+
+        <g class="m" font-size="12.5" text-anchor="middle" fill="#c4c4c4">
+          <text class="m" x="350" y="84">1. authenticatorGetInfo</text>
+          <text class="m" x="350" y="128">2. alwaysUv: true</text>
+          <text class="m" x="350" y="222">4. getPinUvAuthToken(PIN)</text>
+          <text class="m" x="350" y="266" fill="#7cc49a">5. token issued, retries unchanged</text>
+          <text class="m" x="350" y="310">6. getAssertion, without pinUvAuthParam</text>
+          <text class="m" x="350" y="354" fill="#e5707a">7. CTAP2_ERR_PUAT_REQUIRED</text>
+        </g>
+        <g stroke="#8d9196" stroke-width="1.3">
+          <line x1="142" y1="94" x2="555" y2="94" marker-end="url(#g)"/>
+          <line x1="558" y1="138" x2="145" y2="138" marker-end="url(#g)"/>
+          <line x1="142" y1="232" x2="555" y2="232" marker-end="url(#g)"/>
+          <line x1="558" y1="276" x2="145" y2="276" marker-end="url(#g)"/>
+          <line x1="142" y1="320" x2="555" y2="320" marker-end="url(#g)"/>
+        </g>
+        <line x1="558" y1="364" x2="145" y2="364" stroke="#e5707a" stroke-width="1.3" marker-end="url(#r)"/>
+
+        <rect x="60" y="160" width="160" height="34" rx="4" fill="#111315" stroke="#3a3f45"/>
+        <text x="140" y="182" text-anchor="middle" fill="#e3e3e3" font-size="13.5">3. "Enter PIN"</text>
+        <rect x="45" y="390" width="190" height="34" rx="4" fill="#111315" stroke="#e5707a"/>
+        <text x="140" y="412" text-anchor="middle" fill="#e5707a" font-size="13.5">8. "Insert your security key"</text>
+        <path d="M45,407 C14,407 14,177 56,177" fill="none" stroke="#e5707a" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#r)"/>
+      </svg>
+    </div>
+    <figcaption>Steps 6 and 7 are my reading of the behaviour and of the CTAP 2.1 spec, not a captured trace. Windows sends <code>pinUvAuthParam</code> at step 6, and the login succeeds.</figcaption>
+  </figure>
+  <p>With <code>preferred</code> or <code>required</code>, iOS includes the PIN proof at step 6, which is why Cloudflare works. Other people report the same loop:</p>
+  <ul>
+    <li><a href="https://github.com/bitwarden/ios/issues/1214">bitwarden/ios #1214</a>: the same loop with a key set to always require a PIN</li>
+    <li><a href="https://discussions.apple.com/thread/256157324">Apple Community: Yubikey not working via NFC since iOS 26</a></li>
+    <li><a href="https://docs.keeper.io/en/user-guides/troubleshooting/hardware-security-keys-on-ios">Keeper: FIDO PIN loop on iOS 18.1 with firmware 5.7</a></li>
+  </ul>
+  <p>So the choice is: the PIN is skipped without you knowing, or the PIN is enforced and login breaks on iOS.</p>
+
+  <h2 id="repro">Reproducing it</h2>
+  <p>You need an iPhone and a YubiKey with <code>alwaysUv</code> on.</p>
+  <ol>
+    <li>On the iPhone, open <a href="https://webauthn.io">webauthn.io</a> and expand Advanced Settings.</li>
+    <li>Set User Verification to Discouraged and Discoverable Credential to Discouraged.</li>
+    <li>Register with a new username, then authenticate with the same username.</li>
+    <li>Repeat with Preferred and Required.</li>
+  </ol>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>User Verification</th><th>iOS 27.2.1, alwaysUv key</th></tr></thead>
+      <tbody>
+        <tr><td>Discouraged</td><td class="no">fails: PIN, then "insert your security key", in a loop</td></tr>
+        <tr><td>Preferred</td><td class="yes">works</td></tr>
+        <tr><td>Required</td><td class="yes">works</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2 id="workarounds">Workarounds</h2>
+  <ul>
+    <li><strong>Use another 2FA method on mobile</strong>, such as GitHub Mobile or TOTP, and keep the FIPS key for desktop.</li>
+    <li><strong>Use a non-FIPS key on the phone.</strong> No loop, but on sites that send <code>discouraged</code> its PIN no longer protects anything.</li>
+  </ul>
+
+  <h2 id="ask">A request to relying parties</h2>
+  <p>If users went to the trouble of setting a PIN on a hardware key, ask for <code>userVerification: "preferred"</code> in the 2FA step. Keys without a PIN still fall back to touch only, so nobody gets locked out, and users who chose a PIN get the protection they expect.</p>
+
+  <hr>
+
+  <h3>References</h3>
+  <ul>
+    <li><a href="https://www.w3.org/TR/webauthn-3/#enum-userVerificationRequirement">W3C WebAuthn Level 3: UserVerificationRequirement</a></li>
+    <li><a href="https://fidoalliance.org/specs/fido-v2.1-ps-20210615/fido-client-to-authenticator-protocol-v2.1-ps-20210615.html">FIDO CTAP 2.1 specification</a></li>
+    <li><a href="https://github.com/Yubico/yubikey-manager/blob/main/ykman/_cli/fido.py">yubikey-manager, <code>ykman fido</code> source</a></li>
+    <li><a href="https://webauthn.io">webauthn.io</a></li>
+  </ul>
+  <p class="post-meta">Tested on iOS 26.6.1, 27.2 and 27.2.1 over USB-C and NFC, YubiKey 5 FIPS firmware 5.7.4, Windows with Chrome. Last updated 4 December 2026.</p>
+</article>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap"><span>© 2026 Lechnio</span><a href="https://github.com/Lechnio">github.com/Lechnio</a></div>
+</footer>
+</body>
+</html>
